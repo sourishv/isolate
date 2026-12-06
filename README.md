@@ -39,6 +39,9 @@ After each round, a coach replay draws the best order on the map: "B → A → C
   compares like with like. Players enter three initials with a keyboard or with on-screen arrows.
 - **It plays itself when nobody's there.** After 9 seconds idle, a demo runs the coach's plan with human-like reactions.
   One tap starts a game.
+- **A booth monitor.** Open `?display=board` in a second window of the same browser and drag it to a big screen. It shows
+  today's top 10 with the demo playing beside it, and announces each new score within half a second. No server is needed:
+  both windows share the browser's local storage.
 - **Walk-aways reset.** A game left alone for 30 seconds returns to the title screen.
 - **Operator panel** (Ctrl+Shift+O, or tap the top-left corner 5 times): session length (45/60/75/90 s), sound on or off,
   daily or random sites, clear today's board, and download a CSV run log (time, score, rounds, clean reads, deaths,

@@ -100,12 +100,12 @@ async function decide(s) {
     if (freeze) return;   // frozen in the crossfire on purpose
     const fast = s.round === 3 && clutchDone && frame - duelStart < 30;
     const sinceStart = (frame - duelStart) * DT;
-    const react = (fast ? 190 : 330) - sinceStart;
+    const react = (fast ? 150 : 330) - sinceStart;
     if (react > 0) wait(react);
     const [x, y] = s.enemies[s.duel[0]];
-    moveTo(x + 4, y + 6, fast ? 120 : 170);
+    moveTo(x + 4, y + 6, fast ? 90 : 170);
     press();
-    wait(fast ? 30 : 90);
+    wait(fast ? 0 : 90);
   }
 }
 

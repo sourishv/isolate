@@ -68,6 +68,14 @@ object App {
     private var rippleMs = 1e9
     private val soundLog = ArrayList<String>()
 
+    /** Booth monitor (?display=board): today's board in big type with the demo beside it. Display only, no input. */
+    private var display = false
+    private var shown: List<Entry>? = null
+    private var flash: Entry? = null
+    private var flashPlace = -1
+    private var flashMs = 1e9
+    private var boardCheckMs = 1e9
+
     fun start() {
         canvas = document.getElementById("game") as HTMLCanvasElement
         p = Painter(canvas.getContext("2d") as CanvasRenderingContext2D)
@@ -79,6 +87,8 @@ object App {
             { e -> e as MouseEvent; e.preventDefault(); pointer(logicalX(e), logicalY(e)) })
         canvas.addEventListener("pointermove", { e -> e as MouseEvent; move(logicalX(e), logicalY(e)) })
         window.addEventListener("keydown", { e -> key(e as KeyboardEvent) })
+        display = window.location.search.contains("display=board")
+        if (display) Sound.enabled = false
         recording = window.location.search.contains("record")
         if (recording) Sound.log =
             { soundLog.add("[${now.toInt()},\"$it\"]") } else window.requestAnimationFrame(::frame)
@@ -126,6 +136,7 @@ object App {
     // ---------------------------------------------------------------- input
 
     fun pointer(x: Double, y: Double) {
+        if (display) return
         idleMs = 0.0
         Sound.unlock()
         if (x < 120 && y < 120) {
@@ -150,6 +161,7 @@ object App {
     }
 
     fun key(e: KeyboardEvent) {
+        if (display) return
         idleMs = 0.0
         Sound.unlock()
         if (e.ctrlKey && e.shiftKey && e.key.lowercase() == "o") {
@@ -224,6 +236,9 @@ object App {
         floaters.forEach { it.ageMs += dt }; floaters.removeAll { it.ageMs > it.lifeMs }
         particles.forEach { it.ageMs += dt; it.x += it.vx * dt / 1000; it.y += it.vy * dt / 1000 }; particles.removeAll { it.ageMs > 600 }
         shake = max(0.0, shake - dt * 0.06)
+        if (display) {
+            updateDisplay(dt); return
+        }
         when (screen) {
             Screen.Title -> {
                 if (demo == null && idleMs > 9000) demo = Game(Random.nextInt(1, 1_000_000), 60_000, timed = false)
@@ -319,6 +334,9 @@ object App {
         val sy = if (shake > 0) (Random.nextDouble() - 0.5) * shake else 0.0
         ctx.setTransform(scale * dpr, 0.0, 0.0, scale * dpr, (offX + sx * scale) * dpr, (offY + sy * scale) * dpr)
         p.buttons.clear()
+        if (display) {
+            drawDisplay(); return
+        }
         when (screen) {
             Screen.Title -> drawTitle()
             Screen.Play -> drawPlay()
@@ -335,7 +353,7 @@ object App {
     private fun drawTitle() {
         val d = demo
         if (d != null) {
-            drawGame(d)
+            drawGame(d, demoMode = true)
             p.panel(560.0, 120.0, 800.0, 64.0, "rgba(10,16,32,0.85)")
             p.text("DEMO  ·  the coach takes every fight one at a time", 960.0, 153.0, 28, C.SKY, "center", 700)
             val a = 0.6 + 0.4 * sin(now / 300)
@@ -628,6 +646,60 @@ object App {
         p.button("PLAY", 760.0, 900.0, 400.0, 96.0, primary = true) { newGame() }
     }
 
+    // ---------------------------------------------------------------- booth monitor
+
+    /** Polls the board twice a second: the game in another window of the same browser writes it to local storage. */
+    private fun updateDisplay(dt: Double) {
+        flashMs += dt
+        boardCheckMs += dt
+        if (boardCheckMs >= 500) {
+            boardCheckMs = 0.0
+            val board = Store.board()
+            val before = shown
+            if (before != null && board != before) {
+                val added = board.toMutableList().also { list -> before.forEach { list.remove(it) } }.firstOrNull()
+                if (added != null) {
+                    flash = added; flashPlace = board.indexOf(added); flashMs = 0.0
+                }
+            }
+            shown = board
+        }
+        val d = demo ?: Game(Random.nextInt(1, 1_000_000), 60_000, timed = false).also { demo = it }
+        pilot.act(d, dt); d.update(dt); d.drainEvents()
+        if (d.round >= 3) demo = null
+    }
+
+    private fun drawDisplay() {
+        p.text("ISOLATE", 110.0, 96.0, 72, C.WHITE, "left", 800)
+        p.text("Win the clutch. Take every fight one at a time.", 112.0, 148.0, 30, C.SKY, "left", 500)
+        val pulse = 0.55 + 0.45 * sin(now / 350)
+        p.circle(1478.0, 86.0, 11.0, "rgba(255,92,108,$pulse)")
+        p.text("LIVE  ·  TODAY'S BOARD", 1810.0, 96.0, 30, C.MUTED, "right", 700)
+        drawBoardPanel(110.0, 200.0, if (flashMs < 15_000) flashPlace else -1)
+        demo?.let { d ->
+            val s = 0.62
+            val ctx = p.ctx
+            ctx.save()
+            ctx.translate(760.0 - Layout.MAP_X * s, 200.0 - Layout.MAP_Y * s)
+            ctx.scale(s, s)
+            drawGame(d, demoMode = true)
+            ctx.restore()
+        }
+        p.text("Play at the booth: 75 seconds, mouse or touch, no sign-up.", 1256.0, 868.0, 30, C.WHITE, "center", 600)
+        val runs = Store.runsToday()
+        p.text(if (runs == 1) "1 run today" else "${fmt(runs)} runs today", 1256.0, 916.0, 26, C.MUTED, "center", 500)
+        val f = flash
+        if (f != null && flashMs < 6000) {
+            val a = min(1.0, min(flashMs, 6000 - flashMs) / 300)
+            p.ctx.globalAlpha = a
+            p.panel(560.0, 400.0, 800.0, 220.0, "rgba(10,16,32,0.94)")
+            val head = if (flashPlace == 0) "NEW #1" else "NEW ON THE BOARD  ·  #${flashPlace + 1}"
+            p.text(head, 960.0, 470.0, 44, if (flashPlace == 0) C.FREE else C.GOOD, "center", 800)
+            p.text("${f.name}   ${fmt(f.score)}", 960.0, 560.0, 64, C.WHITE, "center", 800)
+            p.ctx.globalAlpha = 1.0
+        }
+    }
+
     private fun drawOperator() {
         p.ctx.fillStyle = "rgba(0,0,0,0.6)"
         p.ctx.fillRect(0.0, 0.0, Layout.W, Layout.H)
@@ -695,6 +767,7 @@ object App {
             parts.add("\"results\":${g.results.size},\"cleared\":${g.results.count { it.cleared }}")
         }
         parts.add("\"board\":${Store.board().size}")
+        if (display) parts.add("\"display\":true,\"flash\":\"${flash?.name ?: ""}\",\"flashPlace\":$flashPlace")
         return "{" + parts.joinToString(",") + "}"
     }
 }

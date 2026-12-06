@@ -22,11 +22,19 @@ object Store {
         get() = localStorage.getItem(PREFIX + "seedMode") ?: "daily"
         set(v) = localStorage.setItem(PREFIX + "seedMode", v)
 
-    fun today(): String {
-        val d = Date()
-        return "${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${
+    fun today(): String = day(Date())
+
+    /** A date as yyyy-mm-dd in the machine's local time. */
+    private fun day(d: Date): String =
+        "${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}-${
             d.getDate().toString().padStart(2, '0')
         }"
+
+    /** Runs finished today on this machine (the run log stores UTC timestamps). */
+    fun runsToday(): Int {
+        val t = today()
+        return (localStorage.getItem(PREFIX + "runs") ?: "").lines()
+            .count { it.isNotBlank() && day(Date(it.substringBefore(","))) == t }
     }
 
     fun dailySeed(): Int = today().replace("-", "").toInt()

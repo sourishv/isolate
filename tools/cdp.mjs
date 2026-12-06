@@ -21,7 +21,7 @@ export async function launch({ url = null, query = "", chrome = "C:/Program File
 
   const profile = join(tmpdir(), "isolate-cdp-" + Date.now());
   const proc = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
-    "--window-size=1920,1080", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "about:blank"],
+    "--window-size=1920,1080", "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--mute-audio", "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"] });
   const wsUrl = await new Promise((ok, fail) => {
     let buf = "";

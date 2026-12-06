@@ -116,6 +116,22 @@ try {
   await sleep(9800);       // attract mode starts after 9 s idle
   await sleep(2500);
   await shot("11_attract");
+
+  // Booth monitor: a second screen showing today's board, updated live from local storage.
+  await browser.open("?display=board");
+  s = await waitFor(x => x.display && x.board === 1, "display board");
+  await sleep(1200);
+  check(s.flash === "", "booth monitor shows today's board without a false 'new score' banner");
+  // The game window (same browser) saves a new top score.
+  await evaluate(`(() => { const d = new Date();
+    const k = "isolate.board." + d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    localStorage.setItem(k, "TOP:99999;" + (localStorage.getItem(k) || "")); })()`);
+  s = await waitFor(x => x.flash === "TOP", "new score on the display");
+  check(s.board === 2 && s.flashPlace === 0, "booth monitor picks up a new #1 within a second");
+  await sleep(700);
+  await shot("12_display_new1");
+  await sleep(6000);
+  await shot("13_display");
 } catch (err) {
   check(false, String(err.stack ?? err));
 } finally {
