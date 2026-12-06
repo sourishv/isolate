@@ -4,7 +4,7 @@
 
 **Play it:** https://sourishv.github.io/isolate/ (any desktop or tablet browser; mouse or touch)
 
-**Demo video (2 min):** [docs/media/isolate-demo.mp4](docs/media/isolate-demo.mp4)
+**Demo video (2 min):** https://youtu.be/V_zbNV_lVlc (also in the repo: [docs/media/isolate-demo.mp4](docs/media/isolate-demo.mp4))
 
 ![Title screen](docs/img/01_title.png)
 
