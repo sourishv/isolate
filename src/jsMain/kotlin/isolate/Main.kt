@@ -6,6 +6,7 @@ import org.w3c.dom.CanvasRenderingContext2D
 import org.w3c.dom.HTMLAnchorElement
 import org.w3c.dom.HTMLCanvasElement
 import org.w3c.dom.events.KeyboardEvent
+import org.w3c.dom.events.KeyboardEventInit
 import org.w3c.dom.events.MouseEvent
 import org.w3c.files.Blob
 import org.w3c.files.BlobPropertyBag
@@ -60,6 +61,13 @@ object App {
     private var offY = 0.0
     private val backdrop by lazy { Generator.level(424242, 3) }
 
+    /** Record mode (?record): time only moves when step() is called, and a cursor is drawn, for video capture. */
+    private var recording = false
+    private var cursorX = -1.0
+    private var cursorY = -1.0
+    private var rippleMs = 1e9
+    private val soundLog = ArrayList<String>()
+
     fun start() {
         canvas = document.getElementById("game") as HTMLCanvasElement
         p = Painter(canvas.getContext("2d") as CanvasRenderingContext2D)
@@ -71,8 +79,33 @@ object App {
             { e -> e as MouseEvent; e.preventDefault(); pointer(logicalX(e), logicalY(e)) })
         canvas.addEventListener("pointermove", { e -> e as MouseEvent; move(logicalX(e), logicalY(e)) })
         window.addEventListener("keydown", { e -> key(e as KeyboardEvent) })
-        window.requestAnimationFrame(::frame)
+        recording = window.location.search.contains("record")
+        if (recording) Sound.log =
+            { soundLog.add("[${now.toInt()},\"$it\"]") } else window.requestAnimationFrame(::frame)
     }
+
+    /** Record mode: advance the game by [ms] and draw one frame. */
+    fun step(ms: Double) {
+        now += ms
+        screenMs += ms
+        idleMs += ms
+        rippleMs += ms
+        update(ms)
+        draw()
+    }
+
+    /** Record mode: move the drawn cursor; with [press], click there too. */
+    fun cursor(x: Double, y: Double, press: Boolean) {
+        cursorX = x
+        cursorY = y
+        move(x, y)
+        if (press) {
+            rippleMs = 0.0
+            pointer(x, y)
+        }
+    }
+
+    fun sounds(): String = "[" + soundLog.joinToString(",") + "]"
 
     private fun resize() {
         val dpr = window.devicePixelRatio
@@ -154,7 +187,8 @@ object App {
 
     fun newGame(seed: Int? = null) {
         demo = null
-        val s = seed ?: if (Store.seedMode == "daily") Store.dailySeed() else Random.nextInt(1, 1_000_000_000)
+        val fixed = Regex("seed=(-?\\d+)").find(window.location.search)?.groupValues?.get(1)?.toIntOrNull()
+        val s = seed ?: fixed ?: if (Store.seedMode == "daily") Store.dailySeed() else Random.nextInt(1, 1_000_000_000)
         game = Game(s, Store.seconds * 1000)
         floaters.clear(); particles.clear()
         go(Screen.Play)
@@ -295,6 +329,7 @@ object App {
         if (operator) {
             p.buttons.clear(); drawOperator()
         }
+        if (cursorX >= 0) drawCursor()
     }
 
     private fun drawTitle() {
@@ -353,6 +388,25 @@ object App {
             500
         )
         drawBoardPanel(1180.0, 160.0, -1)
+    }
+
+    private fun drawCursor() {
+        val ctx = p.ctx
+        if (rippleMs < 450) {
+            val k = rippleMs / 450
+            p.circle(cursorX, cursorY, 14 + 40 * k, null, "rgba(255,255,255,${0.9 * (1 - k)})", 4.0)
+        }
+        ctx.save()
+        ctx.translate(cursorX, cursorY)
+        ctx.beginPath()
+        ctx.moveTo(0.0, 0.0); ctx.lineTo(0.0, 34.0); ctx.lineTo(9.0, 26.0); ctx.lineTo(15.0, 40.0)
+        ctx.lineTo(21.0, 37.0); ctx.lineTo(15.0, 24.0); ctx.lineTo(26.0, 24.0); ctx.closePath()
+        ctx.fillStyle = "#ffffff"
+        ctx.fill()
+        ctx.strokeStyle = "#0a1020"
+        ctx.lineWidth = 2.5
+        ctx.stroke()
+        ctx.restore()
     }
 
     private fun drawBoardPanel(x: Double, y: Double, highlight: Int) {
@@ -650,6 +704,12 @@ fun main() {
     api.state = { App.state() }
     api.tap = { x: Double, y: Double -> App.pointer(x, y) }
     api.start = { seed: Int -> App.newGame(seed) }
+    api.step = { ms: Double -> App.step(ms) }
+    api.cursor = { x: Double, y: Double, press: Boolean -> App.cursor(x, y, press) }
+    api.sounds = { App.sounds() }
+    api.key = { k: String, ctrl: Boolean, shift: Boolean ->
+        App.key(KeyboardEvent("keydown", KeyboardEventInit(key = k, ctrlKey = ctrl, shiftKey = shift)))
+    }
     api.fingerprint = { seed: Int, round: Int -> Generator.level(seed, round).fingerprint().hashCode() }
     window.asDynamic().isolate = api
     App.start()
