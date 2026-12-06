@@ -1,6 +1,6 @@
 // End-to-end check: serves build/site, drives it in headless Chrome over the DevTools protocol
 // with real mouse and keyboard events, checks game state, and saves screenshots.
-//   node tools/e2e.mjs [--shots dir] [--jvm-fingerprint N]
+//   node tools/e2e.mjs [--shots dir] [--jvm-fingerprint N] [--url https://... to test a deployed copy]
 import { createServer } from "node:http";
 import { readFile, mkdir, writeFile, rm } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -24,7 +24,7 @@ const server = createServer(async (req, res) => {
   res.end(body);
 });
 await new Promise(r => server.listen(0, "127.0.0.1", r));
-const url = `http://127.0.0.1:${server.address().port}/`;
+const url = arg("--url", `http://127.0.0.1:${server.address().port}/`);
 
 const profile = join(tmpdir(), "isolate-e2e-" + Date.now());
 const chrome = spawn(chromePath, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
@@ -110,7 +110,6 @@ try {
   await sleep(800);
   await evaluate("localStorage.clear(); localStorage.setItem('isolate.seconds','45')");
   await page("Page.navigate", { url });
-  console.log("probe", await evaluate("typeof isolate + ' ' + document.readyState + ' ' + [...document.scripts].map(s => s.src).join()"));
   await waitFor(x => x.screen === "Title", "title");
   await sleep(500);
   await shot("01_title");
