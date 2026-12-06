@@ -1,0 +1,8 @@
+build/
+.gradle/
+.kotlin/
+kotlin-js-store/
+*.iml
+.idea/workspace.xml
+.idea/artifacts/
+local.properties
