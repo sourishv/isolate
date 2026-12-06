@@ -10,8 +10,15 @@ $out = Join-Path $root "build\inspections"
 & "$Idea\bin\format.bat" -r -allowDefaults "$root\src" "$root\build.gradle.kts" 2>&1 |
     Select-String "^Formatting" | ForEach-Object { "  " + $_ }
 
-if (Test-Path $out) { Remove-Item -Recurse -Force $out }
-& "$Idea\bin\inspect.bat" $root "$root\.idea\inspectionProfiles\Project_Default.xml" $out -v0 -format json -d "$root\src" 2>&1 | Out-Null
+# The headless inspector sometimes exits without results ("Tools are not initialized", an intermittent IDE error):
+# try up to four times, and never report "clean" without output (.descriptions.json is written on every real run).
+for ($try = 1; $try -le 4; $try++) {
+    if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+    Start-Sleep -Seconds 3
+    & "$Idea\bin\inspect.bat" $root "$root\.idea\inspectionProfiles\Project_Default.xml" $out -v1 -format json -d "$root\src" *> "$root\build\inspect.log"
+    if (Test-Path "$out\.descriptions.json") { break }
+}
+if (-not (Test-Path "$out\.descriptions.json")) { "IDEA inspections did not run (no results written)"; exit 2 }
 
 $found = 0
 Get-ChildItem $out -Filter *.json | Where-Object Name -ne ".descriptions.json" | ForEach-Object {
