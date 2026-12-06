@@ -42,6 +42,11 @@ object App {
     var screen = Screen.Title; private set
     var game: Game? = null; private set
     private var demo: Game? = null
+
+    /** The seeds of the next game and the next attract demo. Their first sites are searched a few attempts per frame
+     *  while the menus are up, so starting either never stalls a frame. */
+    private var nextSeed: Int? = null
+    private var demoSeed = Random.nextInt(1, 1_000_000)
     private val pilot = AutoPilot(reactionMs = 420, gapMs = 240)
     private var now = 0.0
     private var last = -1.0
@@ -59,7 +64,9 @@ object App {
     private var scale = 1.0
     private var offX = 0.0
     private var offY = 0.0
-    private val backdrop by lazy { Generator.level(424242, 3) }
+
+    // Built while the page loads, before the first frame is drawn.
+    private val backdrop = Generator.level(424242, 3)
 
     /** Record mode (?record): time only moves when step() is called, and a cursor is drawn, for video capture. */
     private var recording = false
@@ -200,10 +207,20 @@ object App {
     fun newGame(seed: Int? = null) {
         demo = null
         val fixed = Regex("seed=(-?\\d+)").find(window.location.search)?.groupValues?.get(1)?.toIntOrNull()
-        val s = seed ?: fixed ?: if (Store.seedMode == "daily") Store.dailySeed() else Random.nextInt(1, 1_000_000_000)
+        val s = seed ?: fixed ?: upcomingSeed()
+        nextSeed = null
         game = Game(s, Store.seconds * 1000)
         floaters.clear(); particles.clear()
         go(Screen.Play)
+    }
+
+    /** The seed the next game will use. Daily mode can change it at midnight or from the operator panel. */
+    private fun upcomingSeed(): Int {
+        val daily = Store.seedMode == "daily"
+        val s = nextSeed?.takeIf { !daily || it == Store.dailySeed() }
+            ?: if (daily) Store.dailySeed() else Random.nextInt(1, 1_000_000_000)
+        nextSeed = s
+        return s
     }
 
     private fun go(s: Screen) {
@@ -239,9 +256,16 @@ object App {
         if (display) {
             updateDisplay(dt); return
         }
+        if (screen != Screen.Play) {
+            Generator.prepareFor(upcomingSeed(), 0, Game.PREPARE_MS)
+            if (demo == null) Generator.prepareFor(demoSeed, 0, Game.PREPARE_MS)
+        }
         when (screen) {
             Screen.Title -> {
-                if (demo == null && idleMs > 9000) demo = Game(Random.nextInt(1, 1_000_000), 60_000, timed = false)
+                if (demo == null && idleMs > 9000 && Generator.ready(demoSeed, 0)) {
+                    demo = Game(demoSeed, 60_000, timed = false)
+                    demoSeed = Random.nextInt(1, 1_000_000)
+                }
                 demo?.let { d ->
                     pilot.act(d, dt); d.update(dt); d.drainEvents()
                     if (d.round >= 3) {
@@ -374,12 +398,13 @@ object App {
         p.text("ISOLATE", 160.0, 250.0, 168, C.WHITE, "left", 800)
         p.text("Win the clutch. Take every fight one at a time.", 166.0, 370.0, 40, C.SKY, "left", 600)
         val how = listOf(
-            "Red cones show where enemies are aiming.",
-            "Tap a letter to peek from it. Never stand in two cones.",
-            "Tap each enemy before its ring closes.",
+            "Tap a letter to move there and peek.",
+            "Tap the enemy to shoot it before its red ring closes.",
+            "Red cones show where enemies aim. Letters say the odds.",
+            "FREE or 1v1 is a fair fight. 1v2 is a crossfire: avoid it.",
         )
         how.forEachIndexed { i, s ->
-            val y = 480.0 + i * 74
+            val y = 462.0 + i * 64
             p.circle(186.0, y, 24.0, null, C.SKY, 3.0)
             p.text("${i + 1}", 186.0, y + 1, 26, C.SKY, "center", 700)
             p.text(s, 232.0, y, 32, C.WHITE, "left", 500)
@@ -473,9 +498,8 @@ object App {
         if (g.phase == Phase.Dead || g.phase == Phase.Cleared) {
             p.ctx.fillStyle = "rgba(10,16,32,0.35)"
             p.ctx.fillRect(Layout.MAP_X, Layout.MAP_Y, 1600.0, 960.0)
-            if (g.phase == Phase.Dead || g.results.lastOrNull()
-                    ?.let { it.peeks > g.coachPlan.size || it.crossfires > 0 } == true
-            ) map.coach(p, g.level, g.coachPlan)
+            if ((g.phase == Phase.Dead && g.diedInCrossfire) || (g.phase == Phase.Cleared && missedRead(g)))
+                map.coach(p, g.level, g.coachPlan)
         }
         // Tracers and reaction rings
         for (t in g.duel) {
@@ -485,19 +509,32 @@ object App {
             val ey = Layout.sy(e.cy)
             val color = if (t.threat) C.ENEMY else C.FREE
             p.ctx.save()
+            if (!t.threat) p.ctx.setLineDash(arrayOf(6.0, 8.0))
             p.ctx.strokeStyle = color
             p.ctx.globalAlpha = 0.35
             p.ctx.lineWidth = 2.0
             p.ctx.setLineDash(arrayOf(6.0, 8.0))
             p.ctx.beginPath(); p.ctx.moveTo(Layout.sx(g.px), Layout.sy(g.py)); p.ctx.lineTo(ex, ey); p.ctx.stroke()
             p.ctx.restore()
-            val frac = max(0.0, t.leftMs / t.windowMs)
-            p.circle(ex, ey, 46.0, null, "rgba(255,255,255,0.12)", 8.0)
-            p.ctx.beginPath()
-            p.ctx.arc(ex, ey, 46.0, -PI / 2, -PI / 2 + 2 * PI * frac)
-            p.ctx.strokeStyle = color
-            p.ctx.lineWidth = 8.0
-            p.ctx.stroke()
+            if (t.threat) {
+                // The ring is the enemy's aim closing in: when it runs out, it shoots.
+                val frac = max(0.0, t.leftMs / t.windowMs)
+                p.circle(ex, ey, 46.0, null, "rgba(255,255,255,0.12)", 8.0)
+                p.ctx.beginPath()
+                p.ctx.arc(ex, ey, 46.0, -PI / 2, -PI / 2 + 2 * PI * frac)
+                p.ctx.strokeStyle = color
+                p.ctx.lineWidth = 8.0
+                p.ctx.stroke()
+            } else {
+                // Looking away: no ring, it never shoots. A free kill.
+                p.circle(ex, ey, 46.0 + 3 * sin(now / 180), null, color, 4.0)
+                p.text("FREE", ex, ey + 70, 22, color, "center", 800)
+            }
+            if (!demoMode && g.firstFight) {
+                val bob = 8 * sin(now / 150)
+                p.text("TAP!", ex, ey - 82 + bob, 40, C.WHITE, "center", 800)
+                p.text("▼", ex, ey - 56 + bob, 26, C.WHITE, "center", 800)
+            }
         }
         if (g.phase != Phase.Dead) map.player(p, g.px, g.py, now)
         else {
@@ -512,6 +549,7 @@ object App {
         }
         if (demoMode) return
         if (playing) hint(g)
+        if (g.phase == Phase.Duel) shootPrompt(g)
         when (g.phase) {
             Phase.Ready -> {
                 val a = min(1.0, (Game.READY_MS - g.phaseMs) / 250)
@@ -533,17 +571,32 @@ object App {
                 p.panel(560.0, 112.0, 800.0, 76.0, "rgba(10,16,32,0.9)", C.GOOD)
                 val clean = if (r.crossfires == 0) "  ·  CLEAN READ" else ""
                 p.text("SITE CLEAR$clean", 960.0, 151.0, 40, C.GOOD, "center", 800)
-                if (r.peeks > g.coachPlan.size || r.crossfires > 0) {
+                if (missedRead(g)) {
                     p.panel(560.0, 992.0, 800.0, 64.0, "rgba(10,16,32,0.9)")
                     p.text("Coach's read: ${plan(g)}", 960.0, 1025.0, 30, C.GOOD, "center", 600)
                 }
             }
 
             Phase.Dead -> {
-                p.panel(510.0, 112.0, 900.0, 76.0, "rgba(10,16,32,0.92)", C.ENEMY)
-                p.text("TRADED", 960.0, 151.0, 44, C.ENEMY, "center", 800)
-                p.panel(410.0, 992.0, 1100.0, 64.0, "rgba(10,16,32,0.92)")
-                p.text("Coach's read: ${plan(g)}  ·  one fight at a time", 960.0, 1025.0, 30, C.GOOD, "center", 600)
+                p.panel(460.0, 112.0, 1000.0, 76.0, "rgba(10,16,32,0.92)", C.ENEMY)
+                if (g.diedInCrossfire) {
+                    val at = g.standingAt?.let { " AT ${g.level.spots[it].label}" } ?: ""
+                    p.text("CAUGHT IN A CROSSFIRE$at", 960.0, 151.0, 42, C.ENEMY, "center", 800)
+                    p.panel(360.0, 992.0, 1200.0, 64.0, "rgba(10,16,32,0.92)")
+                    p.text("Coach's read: ${plan(g)}  ·  one fight at a time", 960.0, 1025.0, 30, C.GOOD, "center", 600)
+                } else {
+                    p.text("TOO SLOW: THE ENEMY SHOT FIRST", 960.0, 151.0, 42, C.ENEMY, "center", 800)
+                    p.panel(360.0, 992.0, 1200.0, 64.0, "rgba(10,16,32,0.92)")
+                    p.text(
+                        "Right letter. Now tap the enemy to shoot it before its red ring closes.",
+                        960.0,
+                        1025.0,
+                        30,
+                        C.WHITE,
+                        "center",
+                        600
+                    )
+                }
             }
 
             Phase.Over -> {
@@ -556,13 +609,32 @@ object App {
         }
     }
 
-    private fun plan(g: Game) = g.coachPlan.joinToString("  →  ") { g.level.spots[it.spot].label }
+    private fun plan(g: Game) = g.coachPlan.joinToString("  →  ") {
+        g.level.spots[it.spot].label + if (it.threats == 0) " (free)" else " (1v1)"
+    }
+
+    /** True when the player took a crossfire or more peeks than the coach needed this round. */
+    private fun missedRead(g: Game) =
+        g.results.lastOrNull()?.let { it.peeks > g.coachPlan.size || it.crossfires > 0 } == true
+
+    private fun shootPrompt(g: Game) {
+        val threats = g.duel.count { !it.down && it.threat }
+        val text = when {
+            g.firstFight && threats > 0 -> "SHOOT: tap the red enemy. Its ring is its aim closing in."
+            g.firstFight -> "SHOOT: tap the enemy. It's looking away, so it can't shoot back."
+            threats > 0 -> "SHOOT: tap the enemy before its red ring closes"
+            else -> "FREE KILL: it's looking away and can't shoot back. Tap it."
+        }
+        val a = if (g.firstFight) 0.75 + 0.25 * sin(now / 160) else 1.0
+        p.panel(360.0, 992.0, 1200.0, 64.0, "rgba(10,16,32,0.92)", if (threats > 0) C.ENEMY else C.FREE)
+        p.text(text, 960.0, 1025.0, 32, C.WHITE, "center", 700, a)
+    }
 
     private fun hint(g: Game) {
         val text = when (g.round) {
-            0 -> "Red cones show where enemies aim. Tap a letter to peek, then tap the enemy."
-            1 -> "A letter inside two cones is a crossfire. Take one of them out from somewhere else first."
-            2 -> "Enemies looking away are free kills: their ring is slower."
+            0 -> "Tap a letter to move there and peek. Then tap the enemy to shoot it."
+            1 -> "1v2 means two guns on that letter. Take one of them out from another letter first."
+            2 -> "Yellow means looking away: a free kill that can't shoot back."
             else -> return
         }
         if (g.phase == Phase.Duel) return
@@ -765,6 +837,7 @@ object App {
                     ?: emptyList()).joinToString(",") { "${it.spot}" } + "]")
             parts.add("\"traps\":[" + Solver.traps(g.level, g.alive).joinToString(",") + "]")
             parts.add("\"results\":${g.results.size},\"cleared\":${g.results.count { it.cleared }}")
+            parts.add("\"crossfireDeath\":${g.diedInCrossfire},\"firstFight\":${g.firstFight}")
         }
         parts.add("\"board\":${Store.board().size}")
         if (display) parts.add("\"display\":true,\"flash\":\"${flash?.name ?: ""}\",\"flashPlace\":$flashPlace")

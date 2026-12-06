@@ -202,19 +202,57 @@ class MapView {
         // Spawn
         p.circle(Layout.sx(level.spawn.cx), Layout.sy(level.spawn.cy), 26.0, null, "rgba(90,200,250,0.35)", 2.0)
 
+        // Hovering a letter shows who it can see: red for enemies aiming at it, yellow for enemies looking away.
+        if (hover != null) {
+            val s = level.spots[hover].tile
+            for (e in level.enemies) {
+                if (alive and level.targets[hover] and (1 shl e.id) == 0) continue
+                val aiming = level.threats[hover] and (1 shl e.id) != 0
+                ctx.save()
+                ctx.strokeStyle = if (aiming) C.ENEMY else C.FREE
+                ctx.lineWidth = 3.0
+                if (!aiming) ctx.setLineDash(arrayOf(10.0, 8.0))
+                ctx.beginPath()
+                ctx.moveTo(Layout.sx(s.cx), Layout.sy(s.cy)); ctx.lineTo(Layout.sx(e.tile.cx), Layout.sy(e.tile.cy))
+                ctx.stroke()
+                ctx.restore()
+            }
+        }
+
         for (s in level.spots) {
             val cx = Layout.sx(s.tile.cx)
             val cy = Layout.sy(s.tile.cy)
             val on = standingAt == s.id
             val hot = hover == s.id
+            val guns = (level.threats[s.id] and alive).bits()
+            val useful = level.targets[s.id] and alive != 0
+            ctx.save()
+            if (!useful && !on) ctx.globalAlpha = 0.35
             p.round(cx - 30, cy - 30, 60.0, 60.0, 14.0)
             ctx.fillStyle =
                 if (on) "rgba(90,200,250,0.35)" else if (hot) "rgba(90,200,250,0.24)" else "rgba(90,200,250,0.12)"
             ctx.fill()
-            ctx.strokeStyle = C.SKY
+            ctx.strokeStyle = if (useful && guns >= 2) C.ENEMY else C.SKY
             ctx.lineWidth = if (hot) 4.0 else 3.0
             ctx.stroke()
             p.text(s.label, cx, cy + 2, 34, C.WHITE, "center", 700)
+            ctx.restore()
+            // What you'll face from here: nobody aiming (a free kill), one gun (a fair 1v1) or a crossfire.
+            if (useful) {
+                val (tag, color) = when (guns) {
+                    0 -> "FREE" to C.FREE
+                    1 -> "1v1" to C.WHITE
+                    else -> "1v$guns" to C.ENEMY
+                }
+                // To the right of the letter: spots are at least two tiles apart, so it never covers another one.
+                p.round(cx + 36, cy - 14, 64.0, 28.0, 14.0)
+                ctx.fillStyle = "rgba(10,16,32,0.9)"
+                ctx.fill()
+                ctx.strokeStyle = color
+                ctx.lineWidth = 2.0
+                ctx.stroke()
+                p.text(tag, cx + 68, cy + 1, 19, color, "center", 800)
+            }
         }
 
         for (e in level.enemies) {
@@ -249,32 +287,33 @@ class MapView {
         p.circle(cx, cy, 20.0, C.WHITE, C.SKY, 4.0)
     }
 
-    /** The coach's order: numbered route from spawn through the spots. */
+    /** The coach's order: the walking route from spawn through the spots, out of every cone, numbered. */
     fun coach(p: Painter, level: Level, plan: List<Step>) {
         val ctx = p.ctx
         var fx = level.spawn.cx
         var fy = level.spawn.cy
+        var alive = level.allEnemies
         ctx.save()
         ctx.strokeStyle = C.GOOD
         ctx.lineWidth = 5.0
         ctx.setLineDash(arrayOf(14.0, 10.0))
+        ctx.beginPath()
+        ctx.moveTo(Layout.sx(fx), Layout.sy(fy))
         for (step in plan) {
-            val s = level.spots[step.spot].tile
-            ctx.beginPath()
-            ctx.moveTo(Layout.sx(fx), Layout.sy(fy))
-            ctx.lineTo(Layout.sx(s.cx), Layout.sy(s.cy))
-            ctx.stroke()
-            fx = s.cx; fy = s.cy
+            for ((x, y) in Paths.route(level, alive, fx, fy, level.spots[step.spot].tile)) {
+                ctx.lineTo(Layout.sx(x), Layout.sy(y)); fx = x; fy = y
+            }
+            alive = alive and step.kills.inv()
         }
+        ctx.stroke()
         ctx.restore()
+        // Step numbers on the letters' left, below the letter on the top row (the banner covers the space above).
         plan.forEachIndexed { i, step ->
             val s = level.spots[step.spot].tile
-            val cx = Layout.sx(s.cx) + 34
-            val cy = Layout.sy(s.cy) - 34
+            val cx = Layout.sx(s.cx) - 38
+            val cy = Layout.sy(s.cy) + if (s.y <= 1) 38 else -38
             p.circle(cx, cy, 20.0, C.GOOD)
             p.text("${i + 1}", cx, cy + 1, 24, C.BG, "center", 700)
-            val tag = if (step.threats == 0) "free" else "1v1"
-            p.text(tag, cx + 28, cy, 22, C.GOOD, "left", 700)
         }
     }
 }

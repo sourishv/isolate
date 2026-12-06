@@ -11,13 +11,19 @@ sealed class Event {
     data class Hit(val enemy: Int, val reactionMs: Int, val points: Int) : Event()
     data object Whiff : Event()
     data object Empty : Event()
-    data class Died(val by: Int) : Event()
+
+    /** Shot by [by]; [crossfire] when two or more enemies were aiming at the spot. */
+    data class Died(val by: Int, val crossfire: Boolean) : Event()
     data class Clutch(val points: Int) : Event()
     data class Cleared(val points: Int, val cleanRead: Boolean) : Event()
     data class Tick(val secondsLeft: Int) : Event()
     data object Over : Event()
 }
 
+/**
+ * An enemy in sight during a peek. A [threat] is aiming at you: shoot it before [windowMs] runs out or it shoots you.
+ * Any other enemy in sight is looking elsewhere: a free kill that never shoots back.
+ */
 class DuelTarget(val enemy: Int, val threat: Boolean, val windowMs: Int) {
     var leftMs = windowMs.toDouble()
     var down = false
@@ -45,6 +51,24 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
     var duel: List<DuelTarget> = emptyList(); private set
     var killedBy: Int? = null; private set
 
+    /** True when the last death came from standing where two or more enemies were aiming. */
+    var diedInCrossfire = false; private set
+
+    /** True while the next site is still being searched after this one ended: the clock waits too. */
+    var waitingForSite = false; private set
+
+    /** Time since the current peek's fight started. */
+    var duelMs = 0.0; private set
+
+    /**
+     * The very first fight of a run waits for the player's first shot, so nobody dies before learning that they have to
+     * tap the enemy. After that, rings close for real.
+     */
+    val firstFight get() = phase == Phase.Duel && round == 0 && kills == 0
+
+    /** The spots peeked this round, in order. */
+    val peeked = ArrayList<Int>()
+
     /** The order a coach would have played this round, shown after it ends. */
     var coachPlan: List<Step> = emptyList(); private set
     val results = ArrayList<RoundResult>()
@@ -69,7 +93,7 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
         phaseMs += dtMs
         if (phase == Phase.Over) return
         if (phase != Phase.Cleared && phase != Phase.Dead) roundMs += dtMs
-        if (timed) {
+        if (timed && !waitingForSite) {
             clockMs -= dtMs
             val s = secondsLeft
             if (s != lastTick && s <= 10) {
@@ -79,12 +103,17 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
                 end(); return
             }
         }
+        // Get the next two sites ready a little at a time while this one is played (a few milliseconds a frame).
+        if (!Generator.ready(seed, round + 1)) {
+            Generator.prepareFor(seed, round + 1, if (waitingForSite) WAIT_MS else PREPARE_MS)
+        } else Generator.prepareFor(seed, round + 2, PREPARE_MS)
         when (phase) {
             Phase.Ready -> if (phaseMs >= READY_MS) go(Phase.Idle)
             Phase.Moving -> move(dtMs)
             Phase.Duel -> {
-                for (t in duel) if (!t.down) t.leftMs -= dtMs
-                duel.firstOrNull { !it.down && it.leftMs <= 0 }?.let { die(it.enemy) }
+                duelMs += dtMs
+                if (!firstFight) for (t in duel) if (!t.down && t.threat) t.leftMs -= dtMs
+                duel.firstOrNull { !it.down && it.threat && it.leftMs <= 0 }?.let { die(it.enemy) }
             }
 
             Phase.Cleared -> if (phaseMs >= CLEARED_MS) nextRound()
@@ -140,6 +169,7 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
     private fun arrive(spot: Int) {
         standingAt = spot
         roundPeeks++
+        peeked.add(spot)
         val step = Solver.step(level, alive, spot)
         events.add(Event.Peek(spot, step.kills, step.threats))
         if (step.kills == 0) {
@@ -149,21 +179,18 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
         val squeeze = if (step.threats > Solver.SAFE_THREATS) 0.6 else 1.0
         duel = level.enemies.filter { step.kills and (1 shl it.id) != 0 }.map {
             val threat = level.threats[spot] and (1 shl it.id) != 0
-            DuelTarget(
-                it.id,
-                threat,
-                if (threat) (difficulty.threatWindowMs * squeeze).toInt() else difficulty.freeWindowMs
-            )
+            DuelTarget(it.id, threat, if (threat) (difficulty.threatWindowMs * squeeze).toInt() else 0)
         }
+        duelMs = 0.0
         go(Phase.Duel)
     }
 
     private fun shoot(t: DuelTarget) {
         t.down = true
-        val reaction = (t.windowMs - t.leftMs).toInt()
-        reactions.add(reaction)
+        val reaction = duelMs.toInt()
+        if (t.threat) reactions.add(reaction)
         kills++
-        val points = if (t.threat) 100 + (t.leftMs / 10).toInt() else 50 + (t.leftMs / 20).toInt()
+        val points = if (t.threat) 100 + (t.leftMs / 10).toInt() else 50 + max(0, (1500 - reaction) / 30)
         score += points
         events.add(Event.Hit(t.enemy, reaction, points))
         if (duel.all { it.down }) {
@@ -191,9 +218,10 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
 
     private fun die(by: Int) {
         killedBy = by
+        diedInCrossfire = duel.count { it.threat } > Solver.SAFE_THREATS
         streak = 0
         duel = emptyList()
-        events.add(Event.Died(by))
+        events.add(Event.Died(by, diedInCrossfire))
         record(false)
         coachPlan = Solver.bestPlan(level) ?: emptyList()
         go(Phase.Dead)
@@ -207,6 +235,9 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
         if (timed && clockMs <= 0) {
             end(); return
         }
+        // A site that is hard to find may not be ready yet: hold the banner, with the clock stopped, until it is.
+        waitingForSite = !Generator.ready(seed, round + 1)
+        if (waitingForSite) return
         round++
         difficulty = Difficulty.forRound(round)
         level = Generator.level(seed, round)
@@ -214,6 +245,8 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
         px = level.spawn.cx; py = level.spawn.cy
         standingAt = null
         killedBy = null
+        diedInCrossfire = false
+        peeked.clear()
         roundMs = 0.0; roundPeeks = 0; roundCrossfires = 0
         go(Phase.Ready)
     }
@@ -239,5 +272,11 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
         const val HIT_RADIUS = 0.95
         const val SPOT_RADIUS = 0.9
         const val CLUTCH_BONUS = 250
+
+        /** Milliseconds per frame spent searching for the next sites while one is played. */
+        const val PREPARE_MS = 4.0
+
+        /** Milliseconds per frame spent searching while the player waits for the next site. */
+        const val WAIT_MS = 12.0
     }
 }

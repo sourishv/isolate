@@ -68,6 +68,10 @@ try {
   s = await waitFor(x => x.phase === "Duel", "first duel");
   await sleep(250);
   await shot("03_duel");
+  check(s.firstFight, "the first fight is marked as the one that teaches shooting");
+  await sleep(3000);
+  s = await state();
+  check(s.phase === "Duel", "the first fight waits for the first shot instead of killing a new player");
   const before = s.score;
   const e = s.enemies[s.duel[0]];
   await click(e[0], e[1]);
@@ -80,9 +84,9 @@ try {
   s = await waitFor(x => x.phase === "Idle" && x.round === 1, "round 2");
   check(s.traps.length > 0, "round 2 has a crossfire trap");
   s = await playRound(s, { trap: true });
-  check(s.phase === "Dead", "standing in a crossfire and freezing gets you traded");
+  check(s.phase === "Dead" && s.crossfireDeath, "standing in a crossfire and freezing kills you, and says it was a crossfire");
   await sleep(400);
-  await shot("06_traded_coach");
+  await shot("06_crossfire_coach");
 
   // Play on until the clock runs out.
   while ((await state()).phase !== "Over") {

@@ -2,8 +2,9 @@ package isolate
 
 object Paths {
     /**
-     * A walking route from (x, y) to [goal] through open tiles, steering around tiles that an
-     * enemy in [alive] is aiming at. Returns tile centres, ending at the goal.
+     * A walking route from (x, y) to [goal] through open tiles that no enemy in [alive] is aiming at, so the only
+     * fight is the peek at the goal. The generator guarantees such a route; if a level ever lacked one, the route
+     * would cross as few watched tiles as it can. Returns tile centres, ending at the goal.
      */
     fun route(level: Level, alive: Int, x: Double, y: Double, goal: Tile): List<Pair<Double, Double>> {
         val w = level.width
@@ -31,7 +32,7 @@ object Paths {
                 val ny = cy + dy
                 if (level.isWall(nx, ny)) continue
                 val n = ny * w + nx
-                val c = cost[cur] + 1 + if (watched[n] && n != goal.y * w + goal.x) 8 else 0
+                val c = cost[cur] + 1 + if (watched[n] && n != goal.y * w + goal.x) 1000 else 0
                 if (c < cost[n]) {
                     cost[n] = c; prev[n] = cur; if (n !in open) open.add(n)
                 }
@@ -62,9 +63,10 @@ class AutoPilot(private val reactionMs: Int = 330, private val gapMs: Int = 170)
             }
 
             Phase.Duel -> {
-                val target =
-                    game.duel.filter { !it.down && it.windowMs - it.leftMs >= reactionMs }.minByOrNull { it.leftMs }
-                        ?: return
+                if (game.duelMs < reactionMs) return
+                // The enemies aiming at you first, the one whose ring closes soonest first; free kills after.
+                val target = game.duel.filter { !it.down }
+                    .minWithOrNull(compareBy({ !it.threat }, { it.leftMs })) ?: return
                 val e = game.level.enemies[target.enemy].tile
                 game.tap(e.cx, e.cy)
                 waitMs = gapMs.toDouble()

@@ -4,6 +4,8 @@
 
 **Play it:** https://sourishv.github.io/isolate/ (any desktop or tablet browser; mouse or touch)
 
+**Demo video (2 min):** [docs/media/isolate-demo.mp4](docs/media/isolate-demo.mp4)
+
 ![Title screen](docs/img/01_title.png)
 
 Isolate is an entry in Category 3 (Event Mini Game) of the Cloud9 x JetBrains "Sky's The Limit" hackathon. It was built in
@@ -14,22 +16,25 @@ Kotlin, and IntelliJ IDEA checks every change. [AI_SHOWCASE.md](AI_SHOWCASE.md) 
 Pros win a 1-vs-many "clutch" by never fighting two enemies at once. They take one angle, win that duel, then take the next.
 Most visitors at a booth have never thought about this. Isolate teaches it in a minute, through play:
 
-1. **Red cones show where enemies are aiming.** Walls cut the cones, so a glance shows who covers what.
-2. **Tap a letter to peek from it.** If the letter sits inside one cone, the fight is a fair 1v1. Outside every cone but in an
-   enemy's view, it's a free kill on someone looking elsewhere. Inside two cones, it's a crossfire: two rings close at once and you'll
-   almost certainly be traded.
-3. **Tap each enemy before its ring closes.** Rings close faster each round, so the game rewards both reading the map and
-   quick hands.
+1. **Tap a letter to move there and peek.** You start out of sight, and the route to every letter stays out of every cone,
+   so the only fight is the peek itself.
+2. **Tap the enemy to shoot it.** An enemy aiming at you has a red ring: its aim closing in. Shoot before it closes or it
+   shoots first. An enemy in sight but looking away is a free kill: no ring, and it can't shoot back.
+3. **Read the odds before you go.** Red cones show where enemies aim, and every letter says what you'll face there: FREE,
+   1v1, or 1v2 (a crossfire: two rings close at once). A letter with nobody left in sight is dimmed. Hover a letter to see
+   its sightlines.
 
-After each round, a coach replay draws the best order on the map: "B → A → C, one fight at a time".
+The very first fight waits for your first shot, so nobody dies before learning to shoot. After that the rings close for real,
+a little faster each round. If you die, the game says why: "Caught in a crossfire at C", with the coach's route drawn along
+the corridors ("A (free) → C (1v1)"), or "Too slow", when the letter was right but the shot came late.
 
-| A free kill: the enemy is looking away | A crossfire: two enemies aim at the same letter |
+| The first fight: tap the enemy to shoot | A crossfire: two enemies aim at the same letter |
 |---|---|
 | ![Duel](docs/img/03_duel.png) | ![Crossfire](docs/img/04_crossfire.png) |
 
-| Traded? The coach shows the order that works | Results, with the lesson spelled out |
+| Caught in a crossfire? The coach shows the order that works | Results, with the lesson spelled out |
 |---|---|
-| ![Coach](docs/img/06_traded_coach.png) | ![Results](docs/img/07_results.png) |
+| ![Coach](docs/img/06_crossfire_coach.png) | ![Results](docs/img/07_results.png) |
 
 ## Built for a booth
 
@@ -61,8 +66,13 @@ Each round is a generated "site": a 20×12 grid of walls, 2–4 enemies holding 
   sees whom. A spot near a wall corner or a cone edge never decides a round.
 - **A solver** (Dijkstra over the set of enemies still alive) proves every site can be cleared without ever facing two guns
   at once, and finds the coach's plan: fewest enemies aiming at you, then fewest peeks.
-- **Rounds must make you think.** From round 2, every site has at least one crossfire trap, and no site can be cleared
-  safely with a single peek.
+- **Rounds must make you think.** From round 2, every site has at least one crossfire trap (two enemies are aimed at a
+  shared tile on purpose), and no site can be cleared safely with a single peek.
+- **No unfair starts.** No cone covers the spawn, and every letter can be reached without walking through a cone.
+- **No hitches.** A site takes a few hundred generator attempts on average, so the next two sites are searched for 4 ms
+  a frame while the current one is played, and the menus get the next game's first site ready. If a player is faster
+  than the search, the "site clear" banner stays up with the clock stopped. The search is seeded, so the result is the
+  same as building a site in one go.
 
 The game logic is plain Kotlin in `src/commonMain`, shared by the browser build and the JVM tests.
 

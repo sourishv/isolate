@@ -4,7 +4,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 /** A tile position. Its centre is (x + 0.5, y + 0.5) in tile units. */
@@ -57,19 +56,45 @@ class Level(
     fun inCone(e: Enemy, x: Double, y: Double): Boolean =
         abs(angleDiff(atan2(y - e.tile.cy, x - e.tile.cx), e.facing)) <= e.halfAngle
 
-    /** True when the straight line between two points crosses no wall tile. Symmetric. */
+    /**
+     * True when the straight line between two points crosses no wall tile. Symmetric. It walks the tiles the line
+     * passes through, one boundary at a time, so it is exact and costs about two checks per tile of distance. A line
+     * through the exact corner of two diagonal walls is blocked; grazing the corner of a single wall is not.
+     */
     fun lineOfSight(ax: Double, ay: Double, bx: Double, by: Double): Boolean {
         val swap = ax > bx || (ax == bx && ay > by)
         val x0 = if (swap) bx else ax
         val y0 = if (swap) by else ay
         val x1 = if (swap) ax else bx
         val y1 = if (swap) ay else by
-        val steps = (hypot(x1 - x0, y1 - y0) * 24).toInt() + 1
-        for (i in 0..steps) {
-            val t = i.toDouble() / steps
-            val x = x0 + (x1 - x0) * t
-            val y = y0 + (y1 - y0) * t
-            if (isWall(floorInt(x), floorInt(y))) return false
+        var tx = floorInt(x0)
+        var ty = floorInt(y0)
+        val ex = floorInt(x1)
+        val ey = floorInt(y1)
+        if (isWall(tx, ty) || isWall(ex, ey)) return false
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val stepY = if (dy > 0) 1 else -1
+        val inf = Double.POSITIVE_INFINITY
+        // Distance along the line, as a fraction of it, to the next vertical and horizontal tile boundary.
+        var nextX = if (dx > 0) (tx + 1 - x0) / dx else inf
+        var nextY = if (dy > 0) (ty + 1 - y0) / dy else if (dy < 0) (y0 - ty) / -dy else inf
+        val stepX = if (dx > 0) 1 / dx else inf
+        val stepYt = if (dy != 0.0) 1 / abs(dy) else inf
+        var guard = abs(ex - tx) + abs(ey - ty) + 2
+        while ((tx != ex || ty != ey) && guard-- > 0) {
+            if (nextX < nextY) {
+                if (nextX > 1) break
+                tx++; nextX += stepX
+            } else if (nextY < nextX) {
+                if (nextY > 1) break
+                ty += stepY; nextY += stepYt
+            } else {
+                if (nextX > 1) break
+                if (isWall(tx + 1, ty) && isWall(tx, ty + stepY)) return false
+                tx++; ty += stepY; nextX += stepX; nextY += stepYt
+            }
+            if (isWall(tx, ty)) return false
         }
         return true
     }

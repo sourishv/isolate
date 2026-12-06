@@ -54,6 +54,7 @@ async function act() {
       if (a.done >= a.ms) queue.shift();
     }
     else if (a.t === "click") { await b.evaluate(`isolate.cursor(${cx}, ${cy}, true)`); queue.shift(); }
+    else if (a.t === "mark") { mark(a.name); queue.shift(); }
     else if (a.t === "key") { await b.evaluate(`isolate.key(${JSON.stringify(a.k)}, ${a.ctrl}, ${a.shift})`); queue.shift(); }
   }
 }
@@ -66,14 +67,14 @@ async function tick(captureIt = true) {
 }
 
 // ------------------------------------------------------------------ the scripted player
-let last = {}, duelStart = -1, trapDone = false, clutchDone = false, phaseFrames = 0, freeze = false;
+let last = {}, duelStart = -1, trapDone = false, clutchDone = false, phaseFrames = 0, freeze = false, hovered = false;
 async function decide(s) {
   const changed = s.screen !== last.screen || s.phase !== last.phase || s.round !== last.round;
   if (changed) {
     phaseFrames = 0;
     if (s.screen === "Play" && s.phase === "Ready") mark("round" + (s.round + 1));
-    if (s.phase === "Duel") { duelStart = frame; mark("duel"); }
-    if (s.phase === "Dead") { mark("traded"); freeze = false; }
+    if (s.phase === "Duel") { duelStart = frame; mark(s.firstFight ? "first_fight" : "duel"); }
+    if (s.phase === "Dead") { mark(s.crossfireDeath ? "crossfire_death" : "too_slow"); freeze = false; }
     if (s.phase === "Cleared") mark("cleared");
     if (s.phase === "Over") mark("time");
     if (s.screen !== last.screen) mark("screen_" + s.screen);
@@ -90,6 +91,15 @@ async function decide(s) {
     if (s.round === 1 && !trapDone && s.traps.length) { spot = s.traps[0]; trapDone = true; freeze = true; mark("walk_into_crossfire"); }
     else if (s.round === 3 && !clutchDone && s.traps.length) { spot = s.traps[0]; clutchDone = true; mark("clutch_attempt"); }
     const [x, y] = s.spots[spot];
+    if (s.round === 0 && !hovered) {
+      // Show what hovering a letter does: its sightlines to the enemies it can see.
+      hovered = true;
+      const other = s.spots.findIndex((_, i) => i !== spot);
+      const [hx, hy] = s.spots[other >= 0 ? other : spot];
+      wait(1800); moveTo(hx + 6, hy + 4, 600);
+      queue.push({ t: "mark", name: "hover" });
+      wait(2200);
+    }
     wait(s.round < 2 ? 900 : 420);
     moveTo(x + 6, y + 4, 360);
     wait(60);
@@ -98,6 +108,7 @@ async function decide(s) {
   }
   if (s.phase === "Duel" && s.duel.length) {
     if (freeze) return;   // frozen in the crossfire on purpose
+    if (s.firstFight && frame - duelStart < 75) return;   // let the "TAP!" prompt show before the first shot
     const fast = s.round === 3 && clutchDone && frame - duelStart < 30;
     const sinceStart = (frame - duelStart) * DT;
     const react = (fast ? 150 : 330) - sinceStart;

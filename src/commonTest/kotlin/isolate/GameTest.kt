@@ -11,7 +11,16 @@ class GameTest {
     @Test
     fun levelsAreDeterministic() {
         for (seed in seeds.take(5)) for (round in 0..6) {
-            assertEquals(Generator.level(seed, round).fingerprint(), Generator.level(seed, round).fingerprint())
+            assertEquals(Generator.build(seed, round).fingerprint(), Generator.build(seed, round).fingerprint())
+        }
+    }
+
+    @Test
+    fun cachedLevelsAreTheBuiltOnes() {
+        for (round in 0..9) {
+            val first = Generator.level(99, round)
+            assertEquals(Generator.build(99, round).fingerprint(), first.fingerprint())
+            assertTrue(Generator.level(99, round) === first, "round $round is built once")
         }
     }
 
@@ -86,6 +95,101 @@ class GameTest {
     }
 
     @Test
+    fun preparingALevelBitByBitGivesTheSameLevel() {
+        for (round in 3..6) {
+            var calls = 0
+            while (!Generator.ready(4242, round)) {
+                Generator.prepare(4242, round, 3); calls++
+            }
+            assertTrue(calls > 1, "round $round was built in one call")
+            assertEquals(Generator.build(4242, round).fingerprint(), Generator.level(4242, round).fingerprint())
+        }
+    }
+
+    @Test
+    fun youStartUnseenAndReachEverySpotWithoutCrossingACone() {
+        for (seed in seeds) for (round in 0..9) {
+            val level = Generator.level(seed, round)
+            fun watched(x: Double, y: Double) = level.enemies.any { level.sees(it, x, y) }
+            assertTrue(!watched(level.spawn.cx, level.spawn.cy), "seed $seed round $round: spawn is in a cone")
+            for (spot in level.spots) {
+                val route = Paths.route(level, level.allEnemies, level.spawn.cx, level.spawn.cy, spot.tile)
+                assertEquals(spot.tile.cx to spot.tile.cy, route.last())
+                for ((x, y) in route.dropLast(1)) assertTrue(
+                    !watched(x, y),
+                    "seed $seed round $round: route to ${spot.label}"
+                )
+            }
+        }
+    }
+
+    @Test
+    fun anEnemyLookingAwayNeverShootsYou() {
+        var checked = 0
+        for (seed in seeds) {
+            val level = Generator.level(seed, 2)
+            val free = level.spots.indices.firstOrNull { level.threats[it] == 0 && level.targets[it] != 0 } ?: continue
+            val game = Game(seed, timed = false)
+            while (game.round < 2) {
+                AutoPilot().act(game, 0.0); game.update(16.0)
+                if (game.phase == Phase.Duel) for (t in game.duel) game.level.enemies[t.enemy].tile.let {
+                    game.tap(
+                        it.cx,
+                        it.cy
+                    )
+                }
+            }
+            while (game.phase != Phase.Idle) game.update(16.0)
+            game.peek(free)
+            while (game.phase == Phase.Moving) game.update(16.0)
+            assertEquals(Phase.Duel, game.phase)
+            assertTrue(game.duel.none { it.threat })
+            repeat(600) { game.update(16.0) } // ten seconds of doing nothing
+            assertEquals(Phase.Duel, game.phase, "seed $seed: a free kill shot back")
+            for (t in game.duel) game.level.enemies[t.enemy].tile.let { game.tap(it.cx, it.cy) }
+            assertTrue(game.phase == Phase.Idle || game.phase == Phase.Cleared)
+            checked++
+        }
+        assertTrue(checked >= 5, "only $checked levels had a free spot")
+    }
+
+    @Test
+    fun theFirstFightWaitsForTheFirstShot() {
+        var checked = 0
+        for (seed in seeds) {
+            val game = Game(seed)
+            while (game.phase != Phase.Idle) game.update(16.0)
+            val spot = game.level.spots.indices.firstOrNull { (game.level.threats[it]).bits() == 1 } ?: continue
+            game.peek(spot)
+            while (game.phase == Phase.Moving) game.update(16.0)
+            repeat(400) { game.update(16.0) }
+            assertEquals(Phase.Duel, game.phase, "seed $seed")
+            val t = game.duel.first { it.threat }
+            game.level.enemies[t.enemy].tile.let { game.tap(it.cx, it.cy) }
+            checked++
+        }
+        assertTrue(checked >= 5)
+    }
+
+    @Test
+    fun aCrossfireDeathSaysSo() {
+        val game = Game(3)
+        while (game.round < 1) {
+            AutoPilot().act(game, 0.0); game.update(16.0)
+            if (game.phase == Phase.Duel) for (t in game.duel) game.level.enemies[t.enemy].tile.let {
+                game.tap(
+                    it.cx,
+                    it.cy
+                )
+            }
+        }
+        while (game.phase != Phase.Idle) game.update(16.0)
+        game.peek(Solver.traps(game.level, game.alive).first())
+        while (game.phase != Phase.Dead) game.update(16.0)
+        assertTrue(game.diedInCrossfire)
+    }
+
+    @Test
     fun tappingASpotWalksThereAndStartsTheFight() {
         val game = Game(11)
         while (game.phase != Phase.Idle) game.update(16.0)
@@ -107,7 +211,7 @@ class GameTest {
         for (round in 0..2) println("FP $round ${Generator.level(20261206, round).fingerprint().hashCode()}")
         for (round in 0..9) {
             Generator.attempts = 0
-            for (seed in 1..40) Generator.level(seed, round)
+            for (seed in 1..40) Generator.build(seed, round)
             println("ATTEMPTS round $round: ${Generator.attempts / 40} per level")
         }
     }
