@@ -116,8 +116,8 @@ class Game(val seed: Int, sessionMs: Int = 75_000, val timed: Boolean = true) {
                 duel.firstOrNull { !it.down && it.threat && it.leftMs <= 0 }?.let { die(it.enemy) }
             }
 
-            Phase.Cleared -> if (phaseMs >= CLEARED_MS) nextRound()
-            Phase.Dead -> if (phaseMs >= DEAD_MS) nextRound()
+            Phase.Cleared -> if (phaseMs >= CLEARED_MS || waitingForSite) nextRound()
+            Phase.Dead -> if (phaseMs >= DEAD_MS || waitingForSite) nextRound()
             else -> Unit
         }
         if (timed && clockMs <= 0 && phase != Phase.Duel) end()

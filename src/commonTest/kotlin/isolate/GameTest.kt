@@ -2,6 +2,7 @@ package isolate
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -169,6 +170,32 @@ class GameTest {
             checked++
         }
         assertTrue(checked >= 5)
+    }
+
+    @Test
+    fun aSiteThatIsNotReadyYetHoldsTheBannerAndStopsTheClock() {
+        val seed = 77
+        val game = Game(seed)
+        val pilot = AutoPilot()
+        while (game.phase != Phase.Cleared && game.phase != Phase.Dead) {
+            pilot.act(game, 16.0); game.update(16.0)
+        }
+        repeat(70) { game.update(16.0) }
+        // The player taps on before the search for the next site has finished.
+        Generator.forget(seed, 1)
+        game.tap(0.0, 0.0)
+        assertTrue(game.waitingForSite)
+        assertEquals(0, game.round)
+        val clock = game.clockMs
+        var frames = 0
+        while (game.round == 0) {
+            game.update(16.0); frames++
+            assertTrue(frames < 10_000, "the next site never arrived")
+        }
+        assertFalse(game.waitingForSite)
+        assertEquals(Phase.Ready, game.phase)
+        assertEquals(clock, game.clockMs, "the clock ran while the player waited for the site")
+        assertEquals(Generator.build(seed, 1).fingerprint(), game.level.fingerprint())
     }
 
     @Test

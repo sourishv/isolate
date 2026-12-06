@@ -73,6 +73,11 @@ object Generator {
         } while (start.elapsedNow().inWholeMicroseconds < budgetMs * 1000)
     }
 
+    /** Drops a built or half-searched level, as if it had never been asked for (for tests). */
+    internal fun forget(seed: Int, round: Int) {
+        cache.remove(key(seed, round)); searches.remove(key(seed, round))
+    }
+
     /** True once the level for [round] is built. */
     fun ready(seed: Int, round: Int) = cache[key(seed, round)] != null
 

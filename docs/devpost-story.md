@@ -45,7 +45,7 @@ The session ends on a results screen (sites cleared, clean reads, average reacti
   wouldn't change who sees whom, so a wall corner or the edge of a cone never decides a round. A Dijkstra solver over "which
   enemies are still alive" proves every site can be cleared without facing two guns at once, and gives the coach's plan.
 - **An AI agent (Claude Code) wrote the code, with IntelliJ IDEA as its quality gate.** Run headless, IDEA's formatter and
-  inspections checked every change, alongside 13 JVM tests, a 14-check browser test that plays the real page in headless
+  inspections checked every change, alongside 14 JVM tests, a 14-check browser test that plays the real page in headless
   Chrome with mouse and keyboard events, and a soak test that plays 100 booth sessions back to back. The full story is in
   [AI_SHOWCASE.md](https://github.com/sourishv/isolate/blob/main/AI_SHOWCASE.md).
 

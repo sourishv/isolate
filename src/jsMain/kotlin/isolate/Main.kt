@@ -337,6 +337,8 @@ object App {
             }
 
             is Event.Clutch -> {
+                // The clutch replaces the crossfire warning it answers, so the two don't overlap.
+                floaters.removeAll { it.text.startsWith("CROSSFIRE") }
                 Sound.clutch(); floaters.add(Floater("CLUTCH +${e.points}", px, py - 100, C.FREE, 44, 1400.0))
             }
 
@@ -528,7 +530,9 @@ object App {
             } else {
                 // Looking away: no ring, it never shoots. A free kill.
                 p.circle(ex, ey, 46.0 + 3 * sin(now / 180), null, color, 4.0)
-                p.text("FREE", ex, ey + 70, 22, color, "center", 800)
+                // Below the enemy, unless the prompt bar at the bottom would cover it: then beside it.
+                if (ey + 70 < Layout.H - 110) p.text("FREE", ex, ey + 70, 22, color, "center", 800)
+                else p.text("FREE", ex + 60, ey + 8, 22, color, "left", 800)
             }
             if (!demoMode && g.firstFight) {
                 val bob = 8 * sin(now / 150)

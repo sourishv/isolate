@@ -78,12 +78,13 @@ The game logic is plain Kotlin in `src/commonMain`, shared by the browser build 
 
 ## Run it yourself
 
-Requirements: a JDK 21 (any vendor) and a modern browser. Node.js is needed only for the end-to-end test.
+Requirements: a JDK 21 (any vendor) and a modern browser. Node.js is needed only for the browser tests.
 
 ```
 ./gradlew site        # builds build/site/: index.html plus the compiled ES modules
 ./gradlew jvmTest     # game-logic tests: fairness of every level, solver, scoring, a full coached run
 node tools/e2e.mjs    # plays the real page in headless Chrome with mouse and keyboard events; screenshots in build/e2e/
+node tools/soak.mjs   # plays 100 booth sessions back to back: frame times, memory, idle resets, the leaderboard
 ```
 
 Serve `build/site/` with any static web server (for example `python -m http.server -d build/site`) and open it.
